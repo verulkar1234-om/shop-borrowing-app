@@ -360,3 +360,4 @@ loadState().catch((error) => {
   console.error(error);
   alert("Backend is not running. Start server.js and refresh the page.");
 });
+
