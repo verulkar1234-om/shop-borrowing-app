@@ -1,0 +1,37 @@
+{
+  "profile": null,
+  "borrowings": [
+    {
+      "id": "1780065689235-1a3dff57b8a118",
+      "customerName": "om verulkar",
+      "phoneNumber": "98765321000",
+      "itemName": "bag",
+      "quantity": 1,
+      "amount": 32,
+      "dueDate": "",
+      "notes": "",
+      "returned": false,
+      "createdAt": 1780065689235
+    }
+  ],
+  "moneyEntries": [
+    {
+      "id": "1780065616609-8a078a4b643fc8",
+      "type": "debit",
+      "amount": 243,
+      "entryDate": "2026-05-29",
+      "reason": "cash",
+      "notes": "",
+      "createdAt": 1780065616609
+    },
+    {
+      "id": "1780065633875-3be67d6dff6dd",
+      "type": "credit",
+      "amount": 344,
+      "entryDate": "2026-05-29",
+      "reason": "cash",
+      "notes": "",
+      "createdAt": 1780065633875
+    }
+  ]
+}

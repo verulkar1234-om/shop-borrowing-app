@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: borrow-money-backend
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: CORS_ORIGIN
+        value: https://shopborrowingapp.netlify.app
+      - key: MONGODB_DB
+        value: borrow_money

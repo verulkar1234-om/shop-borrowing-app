@@ -4,7 +4,14 @@ const path = require("path");
 
 const root = __dirname;
 const dataFile = path.join(root, "data.json");
-const port = 5601;
+const port = process.env.PORT || 5601;
+const allowedOrigin = process.env.CORS_ORIGIN || "*";
+const mongoUri = process.env.MONGODB_URI;
+const mongoDbName = process.env.MONGODB_DB || "borrow_money";
+const appStateId = "main";
+
+let mongoClient = null;
+let mongoCollection = null;
 
 const types = {
   ".html": "text/html",
@@ -50,26 +57,72 @@ function defaultData() {
   };
 }
 
-function readData() {
+async function connectDatabase() {
+  if (!mongoUri || mongoCollection) return mongoCollection;
+
+  const { MongoClient } = require("mongodb");
+  mongoClient = new MongoClient(mongoUri);
+  await mongoClient.connect();
+  mongoCollection = mongoClient.db(mongoDbName).collection("app_state");
+  await mongoCollection.updateOne(
+    { _id: appStateId },
+    { $setOnInsert: { ...defaultData(), _id: appStateId } },
+    { upsert: true }
+  );
+  return mongoCollection;
+}
+
+async function readData() {
+  if (mongoUri) {
+    const collection = await connectDatabase();
+    const data = await collection.findOne({ _id: appStateId });
+    return normalizeData(data || defaultData());
+  }
+
   if (!fs.existsSync(dataFile)) {
     const data = defaultData();
-    writeData(data);
+    await writeData(data);
     return data;
   }
 
   try {
-    return JSON.parse(fs.readFileSync(dataFile, "utf8"));
+    return normalizeData(JSON.parse(fs.readFileSync(dataFile, "utf8")));
   } catch {
     return defaultData();
   }
 }
 
-function writeData(data) {
-  fs.writeFileSync(dataFile, JSON.stringify(data, null, 2));
+async function writeData(data) {
+  const normalized = normalizeData(data);
+
+  if (mongoUri) {
+    const collection = await connectDatabase();
+    await collection.updateOne(
+      { _id: appStateId },
+      { $set: { ...normalized, _id: appStateId } },
+      { upsert: true }
+    );
+    return;
+  }
+
+  fs.writeFileSync(dataFile, JSON.stringify(normalized, null, 2));
+}
+
+function normalizeData(data) {
+  return {
+    profile: data.profile || null,
+    borrowings: Array.isArray(data.borrowings) ? data.borrowings : [],
+    moneyEntries: Array.isArray(data.moneyEntries) ? data.moneyEntries : []
+  };
 }
 
 function sendJson(res, status, data) {
-  res.writeHead(status, { "Content-Type": "application/json" });
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": allowedOrigin,
+    "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type"
+  });
   res.end(JSON.stringify(data));
 }
 
@@ -117,21 +170,24 @@ function serveStatic(req, res, url) {
       return;
     }
 
-    res.writeHead(200, {
-      "Content-Type": types[path.extname(filePath)] || "text/plain"
-    });
+    res.writeHead(200, { "Content-Type": types[path.extname(filePath)] || "text/plain" });
     res.end(data);
   });
 }
 
 async function handleApi(req, res, url) {
-  const data = readData();
+  const data = await readData();
   const method = req.method;
   const parts = url.pathname.split("/").filter(Boolean);
 
   try {
     if (method === "GET" && url.pathname === "/api/state") {
       sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "GET" && url.pathname === "/api/health") {
+      sendJson(res, 200, { ok: true, app: "Borrow Money" });
       return;
     }
 
@@ -144,14 +200,14 @@ async function handleApi(req, res, url) {
         email: String(body.email || "").trim(),
         createdAt: Date.now()
       };
-      writeData(data);
+      await writeData(data);
       sendJson(res, 201, data.profile);
       return;
     }
 
     if (method === "DELETE" && url.pathname === "/api/profile") {
       data.profile = null;
-      writeData(data);
+      await writeData(data);
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -177,7 +233,7 @@ async function handleApi(req, res, url) {
       };
 
       data.borrowings.push(entry);
-      writeData(data);
+      await writeData(data);
       sendJson(res, 201, entry);
       return;
     }
@@ -191,14 +247,14 @@ async function handleApi(req, res, url) {
       }
 
       entry.returned = !entry.returned;
-      writeData(data);
+      await writeData(data);
       sendJson(res, 200, entry);
       return;
     }
 
     if (method === "DELETE" && parts[0] === "api" && parts[1] === "borrowings" && parts[2]) {
       data.borrowings = data.borrowings.filter((entry) => entry.id !== parts[2]);
-      writeData(data);
+      await writeData(data);
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -221,14 +277,14 @@ async function handleApi(req, res, url) {
       };
 
       data.moneyEntries.push(entry);
-      writeData(data);
+      await writeData(data);
       sendJson(res, 201, entry);
       return;
     }
 
     if (method === "DELETE" && parts[0] === "api" && parts[1] === "money" && parts[2]) {
       data.moneyEntries = data.moneyEntries.filter((entry) => entry.id !== parts[2]);
-      writeData(data);
+      await writeData(data);
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -236,7 +292,7 @@ async function handleApi(req, res, url) {
     if (method === "DELETE" && url.pathname === "/api/all") {
       data.borrowings = [];
       data.moneyEntries = [];
-      writeData(data);
+      await writeData(data);
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -251,6 +307,16 @@ http
   .createServer((req, res) => {
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
 
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "Access-Control-Allow-Origin": allowedOrigin,
+        "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type"
+      });
+      res.end();
+      return;
+    }
+
     if (url.pathname.startsWith("/api/")) {
       handleApi(req, res, url);
       return;
@@ -258,6 +324,6 @@ http
 
     serveStatic(req, res, url);
   })
-  .listen(port, "127.0.0.1", () => {
-    console.log(`Borrow Money backend running at http://127.0.0.1:${port}`);
+  .listen(port, () => {
+    console.log(`Borrow Money backend running on port ${port}`);
   });
